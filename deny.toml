@@ -1,0 +1,36 @@
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2024-0436", reason = "unmaintained, no vulnerability; paste is a proc macro, compile time only" },
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; chrono is pulled in by vllm-chat" },
+]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.93
+
+[sources]
+allow-git = [
+  "https://github.com/smg-project/smg",
+  "https://github.com/vllm-project/rust-pcre2",
+  "https://github.com/vllm-project/vllm",
+  "https://github.com/zeromq/zmq.rs",
+]
+unknown-git = "deny"
+unknown-registry = "deny"
