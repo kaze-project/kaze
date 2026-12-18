@@ -13,7 +13,10 @@ use log::warn;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use vllm_chat::LoadModelBackendsOptions;
+use vllm_chat::ModelRegistry;
 use vllm_chat::load_model_backends;
+use vllm_chat::multimodal::MediaAccess;
+use vllm_chat::register_builtin_models;
 use vllm_engine_core_client::TransportMode;
 use vllm_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use vllm_server::AccessLogConfig;
@@ -256,6 +259,9 @@ pub async fn serve(
     // The history measure reads the served checkpoint's template and
     // tokenizer, loaded once here; the server loads its own afterwards and
     // reports its own error if the model is genuinely broken.
+    let mut registry = ModelRegistry::new();
+    registry.register(register_builtin_models);
+
     let boundary = if history == History::Unmeasured {
         None
     } else {
@@ -265,6 +271,7 @@ pub async fn serve(
                 language_model_only: true,
                 ..Default::default()
             },
+            &registry,
         )
         .await
         {
@@ -303,6 +310,8 @@ pub async fn serve(
         exclude_tools_when_tool_choice_none: false,
         limit_mm_per_prompt: HashMap::new(),
         mm_processor_kwargs: HashMap::new(),
+        media_access: MediaAccess::default(),
+        media_concurrency: NonZeroUsize::MIN,
         chat_template_content_format: ChatTemplateContentFormatOption::default(),
         max_logprobs: None,
         api_server_options: ApiServerOptions {
@@ -331,7 +340,7 @@ pub async fn serve(
             // so this bounds the whole engine load (multi-GPU MoE models take
             // minutes, cold starts longer). Load *failure* already cancels the
             // server via the engine task; this only catches a truly hung load.
-            ready_timeout: Duration::from_mins(30),
+            ready_timeout: Some(Duration::from_mins(30)),
         },
         coordinator_mode: CoordinatorMode::None,
         lora_modules: Vec::new(),
@@ -350,9 +359,13 @@ pub async fn serve(
     };
 
     let result = Box::pin(
-        Server::new(server_config, LlmSource::EngineCore(engine_core_config))
-            .router_extension(move |router| shaping::shape(router, capabilities, boundary))
-            .serve(server_shutdown),
+        Server::new(
+            server_config,
+            LlmSource::EngineCore(engine_core_config),
+            registry,
+        )
+        .router_extension(move |router| shaping::shape(router, capabilities, boundary))
+        .serve(server_shutdown),
     )
     .await;
     // Stop the bridge (no-op if the caller's shutdown already cancelled it),

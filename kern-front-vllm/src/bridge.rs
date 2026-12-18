@@ -33,6 +33,7 @@ use vllm_engine_core_client::protocol::stats::PrefillStats;
 use vllm_engine_core_client::protocol::stats::PrefixCacheStats;
 use vllm_engine_core_client::protocol::stats::SchedulerStats;
 use vllm_engine_core_client::protocol::stats::SpecDecodingStats;
+use vllm_engine_core_client::protocol::task::GenerationTask;
 use vllm_engine_core_client::protocol::utility::UtilityCallId;
 use vllm_engine_core_client::protocol::utility::UtilityOutput;
 use vllm_engine_core_client::protocol::utility::UtilityResultEnvelope;
@@ -255,8 +256,13 @@ async fn connect_link(
         supports_prompt_logprobs: true,
         allow_missing_mm_embeddings: false,
         is_kv_consumer: false,
+        writes_aux_objects: false,
         max_mm_embeds_per_request: None,
         device_type: None,
+        kv_connectors: Vec::new(),
+        kv_cache_metrics: false,
+        supported_tasks: vec![GenerationTask::Generate.into()],
+        pooling_task: None,
     };
     info!(
         "local engine {engine_index} KV capacity: {kv_capacity:?} -> \
