@@ -1790,57 +1790,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "infront-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "crossbeam-channel",
- "log",
- "serde",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "infront-py"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "infront-engine",
- "infront-vllm",
- "log",
- "pyo3",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "infront-vllm"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "futures",
- "http-body-util",
- "infront-engine",
- "log",
- "rmp-serde",
- "rmpv",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tower",
- "uuid",
- "vllm-chat",
- "vllm-engine-core-client",
- "vllm-server",
- "vllm-text",
- "zeromq",
-]
-
-[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1950,6 +1899,57 @@ checksum = "6c1d229cedc4e210dd2e2a6cdc59e36ce28e7338fb69367d0d2566e26de7d599"
 dependencies = [
  "serde",
  "ucd-trie",
+]
+
+[[package]]
+name = "kern-front-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "log",
+ "serde",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "kern-front-py"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kern-front-engine",
+ "kern-front-vllm",
+ "log",
+ "pyo3",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "kern-front-vllm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures",
+ "http-body-util",
+ "kern-front-engine",
+ "log",
+ "rmp-serde",
+ "rmpv",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "uuid",
+ "vllm-chat",
+ "vllm-engine-core-client",
+ "vllm-server",
+ "vllm-text",
+ "zeromq",
 ]
 
 [[package]]

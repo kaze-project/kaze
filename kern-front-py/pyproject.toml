@@ -1,0 +1,33 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "kern-front"
+description = "Implement one Python Scheduler, get an OpenAI-compatible inference server backed by vLLM's Rust frontend"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dynamic = ["version"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Source = "https://github.com/kern-engine/kern-engine"
+Issues = "https://github.com/kern-engine/kern-engine/issues"
+
+[tool.maturin]
+module-name = "kern_front._kern_front"
+python-source = "python"
+include = ["python/kern_front/py.typed", "python/kern_front/_kern_front.pyi"]
