@@ -20,7 +20,7 @@ curl http://127.0.0.1:8000/v1/completions \
   -d '{"model":"echo","prompt":"hello, kaze","max_tokens":64,"stream":true}'
 ```
 
-See also the [C++23 echo server](../kaze-front-c/).
+See also the [C++23 and Python echo servers](../kaze-front-c/).
 
 ## Implement an engine
 

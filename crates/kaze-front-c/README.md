@@ -1,11 +1,22 @@
 # kaze-front-c
 
-The [C++ header](include/kaze/front.hpp) and Rust shared library implement
-the [kaze-front pull API](../kaze-front/). Build them from the same revision.
+The [C++ header](include/kaze/front.hpp) and [Python example](examples/echo.py)
+use the same Rust shared library. Build it from the same revision as the caller.
 
-## Run the C++23 echo server
+## Run an echo server
 
-From the workspace root on Linux, run
+From the workspace root on Linux, build the shared library and choose one server.
+
+The Python example uses only the standard library. It waits for one request,
+echoes its prompt one token at a time and releases the handle in `finally`.
+
+```sh
+cargo build -p kaze-front-c
+uv run --no-project python crates/kaze-front-c/examples/echo.py
+```
+
+The [C++23 example](examples/echo.cpp) waits when idle, polls for up to 256
+new samples per iteration and echoes one token per active sample.
 
 ```sh
 cargo build -p kaze-front-c
@@ -14,7 +25,8 @@ clang++ -std=c++23 -Icrates/kaze-front-c/include crates/kaze-front-c/examples/ec
 target/debug/echo-cpp
 ```
 
-From a second terminal, run
+From a second terminal, run the same request against either server.
+Press Ctrl-C in the server terminal to stop.
 
 ```sh
 curl http://127.0.0.1:8000/v1/completions \
@@ -22,11 +34,7 @@ curl http://127.0.0.1:8000/v1/completions \
   -d '{"model":"echo","prompt":"hello, kaze","max_tokens":64,"stream":true}'
 ```
 
-The [example](examples/echo.cpp) owns the main thread. It waits when idle,
-polls for up to 256 new samples per iteration and echoes one token per active
-sample. Press Ctrl-C to stop. Return `server.shutdown()` to propagate failures.
-
-## Ownership
+## C++ ownership
 
 Use one thread to pull from the server. Check the result of `wait()` or
 `poll()` before using it. Each move-only request owns one opaque Rust handle.

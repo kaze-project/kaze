@@ -3,7 +3,7 @@
 A workspace of independent Rust crates for building inference engines.
 
 - [kaze-front](crates/kaze-front/) serves a Rust engine through vLLM's OpenAI-compatible HTTP frontend.
-- [kaze-front-c](crates/kaze-front-c/) exposes the same request queue to C++ engines.
+- [kaze-front-c](crates/kaze-front-c/) exposes the same request queue to C++ and [Python](crates/kaze-front-c/examples/echo.py) engines.
 
 Run the echo example from the workspace root with the pinned Rust toolchain and `protoc` installed.
 

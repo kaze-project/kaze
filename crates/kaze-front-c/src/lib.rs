@@ -1,4 +1,4 @@
-//! Private ABI for include/kaze/front.hpp. Each Box is an owning opaque pointer.
+//! Private ABI for the C++ header and Python example. Each Box is an owning opaque pointer.
 use kaze_front::{EngineError, FinishReason, Metrics, Request, ServeOptions, Server};
 use std::ffi::{CStr, c_char};
 
@@ -9,7 +9,7 @@ extern "C" fn kaze_start(
     max_len: u32,
     port: u16,
 ) -> Option<Box<Server>> {
-    // SAFETY: the C++ constructor passes null-terminated strings valid for this call.
+    // SAFETY: the caller passes null-terminated strings valid for this call.
     let (model, name) = unsafe { (CStr::from_ptr(model), CStr::from_ptr(name)) };
     let mut options = ServeOptions::new(model.to_str().ok()?, max_len);
     if !name.is_empty() {
@@ -115,7 +115,7 @@ extern "C" fn kaze_generated(request: &Request) -> usize {
 #[unsafe(no_mangle)]
 extern "C" fn kaze_emit(request: &mut Request, tokens: *const u32, len: usize) {
     if len != 0 {
-        // SAFETY: C++ borrows a contiguous span for the duration of this call.
+        // SAFETY: the caller borrows a contiguous span for the duration of this call.
         request.emit_many(unsafe { std::slice::from_raw_parts(tokens, len) });
     }
 }
@@ -127,7 +127,7 @@ extern "C" fn kaze_finish(request: &mut Request) {
 
 #[unsafe(no_mangle)]
 extern "C" fn kaze_fail(request: &mut Request, message: *const c_char) {
-    // SAFETY: the C++ caller lends a null-terminated string for this call.
+    // SAFETY: the caller lends a null-terminated string for this call.
     let message = unsafe { CStr::from_ptr(message) };
     request.fail(EngineError::Failed(message.to_string_lossy().into_owned()));
 }
