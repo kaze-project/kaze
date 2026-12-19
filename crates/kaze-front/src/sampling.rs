@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct SamplingParams {
     pub temperature: f32,
     pub top_k: i32,

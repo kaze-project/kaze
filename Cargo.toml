@@ -1,5 +1,5 @@
 [workspace]
-members = ["kaze-front-engine", "kaze-front-py", "kaze-front-vllm", "xtask"]
+members = ["crates/*", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -9,34 +9,7 @@ repository = "https://github.com/kaze-project/kaze"
 version = "0.1.0"
 
 [workspace.dependencies]
-kaze-front-engine = { path = "kaze-front-engine" }
-kaze-front-vllm = { path = "kaze-front-vllm" }
-
-anyhow = "1.0"
-axum = "0.8"
 clap = { version = "4.6.1", features = ["derive"] }
-crossbeam-channel = "0.5"
-futures = "0.3"
-http-body-util = "0.1.3"
-log = "0.4"
-rmp-serde = "1.3"
-rmpv = "1.3"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0.149"
-tokio = { version = "1", features = ["full"] }
-tokio-util = "0.7"
-tower = "0.5"
-uuid = { version = "1", features = ["v4", "serde"] }
-zeromq = { version = "0.7.0", default-features = false, features = [
-  "tokio-runtime",
-  "all-transport",
-] }
-
-# vLLM's Rust frontend. Keep every crate on the same rev.
-vllm-chat = { git = "https://github.com/vllm-project/vllm.git", rev = "cc01988944dbec6988acfec397c471eac2ab24ad" }
-vllm-engine-core-client = { git = "https://github.com/vllm-project/vllm.git", rev = "cc01988944dbec6988acfec397c471eac2ab24ad" }
-vllm-server = { git = "https://github.com/vllm-project/vllm.git", rev = "cc01988944dbec6988acfec397c471eac2ab24ad" }
-vllm-text = { git = "https://github.com/vllm-project/vllm.git", rev = "cc01988944dbec6988acfec397c471eac2ab24ad" }
 
 # Mirrors vllm/rust/Cargo.toml: partial matching and match-time options for
 # vllm-parser's `hf` parser until released upstream.

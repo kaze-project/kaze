@@ -25,7 +25,7 @@ enum Task {
         #[arg(long)]
         fix: bool,
     },
-    /// Run workspace tests and the echo-server smoke test
+    /// Run workspace tests
     Test,
 }
 
@@ -52,10 +52,7 @@ fn main() -> ExitCode {
             ),
             cargo(["fmt", "--all"]),
         ],
-        Task::Test => vec![
-            cargo(["test", "--workspace", "--locked"]),
-            in_workspace(Command::new(workspace().join("scripts/echo_smoke.sh"))),
-        ],
+        Task::Test => vec![cargo(["test", "--workspace", "--locked"])],
     };
     steps
         .into_iter()
@@ -70,15 +67,8 @@ fn workspace() -> &'static Path {
 }
 
 fn cargo<'a>(args: impl IntoIterator<Item = &'a str>) -> Command {
-    let mut command = in_workspace(Command::new(
-        env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-    ));
-    command.args(args);
-    command
-}
-
-fn in_workspace(mut command: Command) -> Command {
-    command.current_dir(workspace());
+    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.current_dir(workspace()).args(args);
     command
 }
 
