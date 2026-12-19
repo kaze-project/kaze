@@ -37,8 +37,6 @@ pub struct ServeOptions {
     pub host: String,
     pub port: u16,
     pub tool_call_parser: ParserSelection,
-    /// Enable non-greedy draws. Otherwise default to greedy and refuse sampling.
-    pub sampling: bool,
     /// Estimate the reusable chat prefix for stateful engines.
     pub history_boundary: bool,
 }
@@ -52,7 +50,6 @@ impl ServeOptions {
             tool_call_parser: ParserSelection::Auto,
             host: "127.0.0.1".to_owned(),
             port: 8000,
-            sampling: false,
             history_boundary: false,
         }
     }
@@ -76,7 +73,7 @@ impl Server {
         let shutdown = CancellationToken::new();
         let (submit, rx) = mpsc::unbounded_channel();
         let (health, status) = watch::channel(true);
-        let llm = Local::new(submit, status, options.max_model_len, options.sampling);
+        let llm = Local::new(submit, status, options.max_model_len);
         let model = options.served_model_names.first().unwrap_or(&options.model);
         let metrics = vllm_metrics::METRICS
             .scheduler
@@ -170,7 +167,6 @@ async fn serve(llm: Local, options: ServeOptions, shutdown: CancellationToken) -
         host,
         port,
         tool_call_parser,
-        sampling,
         history_boundary,
         ..
     } = options;
@@ -191,10 +187,6 @@ async fn serve(llm: Local, options: ServeOptions, shutdown: CancellationToken) -
     } else {
         None
     };
-    let mut override_generation_config = serde_json::Map::new();
-    if !sampling {
-        override_generation_config.insert("temperature".into(), serde_json::json!(0.0));
-    }
     let server_config = ServerConfig {
         model: model_id,
         revision: None,
@@ -204,7 +196,7 @@ async fn serve(llm: Local, options: ServeOptions, shutdown: CancellationToken) -
         hf_token: None,
         hf_overrides: HfOverrides::default(),
         generation_config: GenerationConfigMode::Auto,
-        override_generation_config,
+        override_generation_config: serde_json::Map::new(),
         served_model_name: served_model_names,
         listener_mode: HttpListenerMode::BindTcp { host, port },
         grpc_listener_mode: None,

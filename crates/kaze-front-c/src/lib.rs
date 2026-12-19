@@ -8,7 +8,6 @@ extern "C" fn kaze_start(
     name: *const c_char,
     max_len: u32,
     port: u16,
-    sampling: bool,
 ) -> Option<Box<Server>> {
     // SAFETY: the C++ constructor passes null-terminated strings valid for this call.
     let (model, name) = unsafe { (CStr::from_ptr(model), CStr::from_ptr(name)) };
@@ -19,7 +18,6 @@ extern "C" fn kaze_start(
             .push(name.to_str().ok()?.to_owned());
     }
     options.port = port;
-    options.sampling = sampling;
     match Server::start(options) {
         Ok(server) => Some(Box::new(server)),
         Err(error) => {

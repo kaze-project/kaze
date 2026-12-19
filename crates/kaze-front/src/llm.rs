@@ -134,7 +134,6 @@ pub(super) struct Local {
     submit: mpsc::UnboundedSender<Command>,
     health: watch::Receiver<bool>,
     active: Cancellations,
-    sampling: bool,
 }
 
 impl Local {
@@ -142,7 +141,6 @@ impl Local {
         submit: mpsc::UnboundedSender<Command>,
         health: watch::Receiver<bool>,
         max_model_len: u32,
-        sampling: bool,
     ) -> Self {
         let info = LlmInfo {
             max_model_len,
@@ -161,7 +159,6 @@ impl Local {
             submit,
             health,
             active: Cancellations::default(),
-            sampling,
         }
     }
 }
@@ -229,11 +226,6 @@ impl Llm for Local {
             min_p: p.min_p,
             seed: None,
         };
-        if !self.sampling && !sampling.is_greedy() {
-            return Err(Error::RemoteInvalidRequest {
-                message: "engine requires greedy decoding".into(),
-            });
-        }
         let cancel = {
             let mut active = self.active.lock().unwrap();
             let (cancel, count) = active.entry(r.request_id.clone()).or_default();

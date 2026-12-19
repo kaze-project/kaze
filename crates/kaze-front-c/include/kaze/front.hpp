@@ -15,7 +15,6 @@ struct ServeOptions {
     std::uint32_t max_model_len;
     std::string name = {};
     std::uint16_t port = 8000;
-    bool sampling = false;
 };
 
 struct SamplingParams {
@@ -31,7 +30,7 @@ namespace detail {
 struct Frontend;
 struct Sample;
 extern "C" {
-Frontend* kaze_start(const char*, const char*, std::uint32_t, std::uint16_t, bool);
+Frontend* kaze_start(const char*, const char*, std::uint32_t, std::uint16_t);
 void kaze_ctrl_c(const Frontend*);
 bool kaze_running(const Frontend*);
 void kaze_report(const Frontend*, std::uint64_t, std::uint64_t, double);
@@ -89,7 +88,7 @@ class Server {
 public:
     explicit Server(const ServeOptions& opts)
         : frontend(detail::kaze_start(opts.model.c_str(), opts.name.c_str(),
-                                     opts.max_model_len, opts.port, opts.sampling)) {
+                                     opts.max_model_len, opts.port)) {
         if (!frontend) throw std::runtime_error("failed to start kaze-front");
     }
 

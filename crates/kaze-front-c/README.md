@@ -33,6 +33,9 @@ Use one thread to pull from the server. Check the result of `wait()` or
 The prompt span borrows its storage until the request is destroyed. Move
 the request with its sequence state and give it a single writer.
 
+Use `request.sampling()` to read the sampling parameters resolved by vLLM.
+Request fields override model defaults. Send `temperature: 0` for greedy decoding.
+
 Use `emit(token)` or `emit(span)` for automatic stop handling. Check `done()`
 before further work. Call `finish()` for an explicit length finish or
 `fail(message)` to fail the request. The server and request handles are

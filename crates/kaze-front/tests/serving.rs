@@ -52,14 +52,12 @@ struct Server {
 impl Server {
     async fn start(
         engine: impl FnOnce(Frontend) -> anyhow::Result<()> + Send + 'static,
-        sampling: bool,
     ) -> anyhow::Result<Self> {
         let port = std::net::TcpListener::bind("127.0.0.1:0")?
             .local_addr()?
             .port();
         let options = ServeOptions {
             port,
-            sampling,
             history_boundary: true,
             served_model_names: vec!["test".into()],
             ..ServeOptions::new(
@@ -105,7 +103,7 @@ impl Server {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_lifecycle() -> anyhow::Result<()> {
     let (cancelled, mut events) = mpsc::unbounded_channel();
-    let server = Server::start(move |server| stream_engine(server, &cancelled), true).await?;
+    let server = Server::start(move |server| stream_engine(server, &cancelled)).await?;
     let chat = |body: &Value| server.post("chat/completions", body);
     let mut body =
         json!({"model":"test","messages":[{"role":"user","content":"hello"}],"max_tokens":32});
@@ -116,7 +114,8 @@ async fn stream_lifecycle() -> anyhow::Result<()> {
     body["seed"] = json!(41);
     let mut stream = chat(&body).send().await?.error_for_status()?;
     let mut data = Vec::new();
-    while !String::from_utf8_lossy(&data).contains("hello") {
+    // Disconnect only after the engine has started all three samples.
+    while String::from_utf8_lossy(&data).matches("hello").count() < 3 {
         data.extend(stream.chunk().await?.expect("stream ended prematurely"));
     }
     drop(stream);
@@ -137,7 +136,7 @@ async fn stream_lifecycle() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn echo() -> anyhow::Result<()> {
-    let server = Server::start(engine::run, false).await?;
+    let server = Server::start(engine::run).await?;
     let prompt = json!({"model":"test","prompt":"hello, kaze","max_tokens":64});
     for (min, reason) in [(0, "stop"), (32, "length")] {
         let mut body = prompt.clone();
@@ -204,7 +203,6 @@ async fn echo() -> anyhow::Result<()> {
         ("frequency_penalty", json!(0.5)),
         ("min_tokens", json!(65)),
         ("logprobs", json!(0)),
-        ("temperature", json!(0.8)),
     ] {
         let mut invalid = prompt.clone();
         invalid[field] = value;
@@ -218,18 +216,15 @@ async fn echo() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_stops_at_limit() -> anyhow::Result<()> {
-    let server = Server::start(
-        |mut server| {
-            while let Some(mut request) = server.wait() {
-                let prompt = request.prompt.clone();
-                request.emit_many(&prompt);
-                assert!(request.done());
-                assert_eq!(request.generated(), 3);
-            }
-            server.shutdown()
-        },
-        false,
-    )
+    let server = Server::start(|mut server| {
+        while let Some(mut request) = server.wait() {
+            let prompt = request.prompt.clone();
+            request.emit_many(&prompt);
+            assert!(request.done());
+            assert_eq!(request.generated(), 3);
+        }
+        server.shutdown()
+    })
     .await?;
     let body = json!({"model":"test", "prompt":"hello", "max_tokens":3});
     let response = server
@@ -242,6 +237,37 @@ async fn batch_stops_at_limit() -> anyhow::Result<()> {
     assert_eq!(response["choices"][0]["text"], "hel");
     assert_eq!(response["choices"][0]["finish_reason"], "length");
     drop(server.shutdown);
+    tokio::time::timeout(Duration::from_secs(5), server.task).await???;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sampling_defaults() -> anyhow::Result<()> {
+    let server = Server::start(|mut server| {
+        for temperature in [0.6, 0.8, 0.0] {
+            let mut request = server.wait().expect("expected chat request");
+            let params = request.sampling;
+            assert_eq!(
+                (params.temperature, params.top_p, params.top_k),
+                (temperature, 0.9, 20)
+            );
+            request.emit(request.prompt[0]);
+        }
+        server.shutdown()
+    })
+    .await?;
+    let mut body =
+        json!({"model":"test","messages":[{"role":"user","content":"hello"}],"max_tokens":1});
+    for temperature in [None, Some(0.8), Some(0.0)] {
+        if let Some(t) = temperature {
+            body["temperature"] = json!(t);
+        }
+        server
+            .post("chat/completions", &body)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
     tokio::time::timeout(Duration::from_secs(5), server.task).await???;
     Ok(())
 }

@@ -45,8 +45,12 @@ errors.
   schedules work. Use `shutdown_on_ctrl_c()` or cancel `shutdown_token()` to
   stop accepting traffic. Continue serving in-flight work while `running()`.
 
-The default is greedy decoding on localhost port 8000. Enable `sampling`
-for an engine that implements the sampling parameters. Each sample of an
+The server listens on localhost port 8000 by default. Explicit sampling fields
+in the HTTP request override the model's `generation_config.json` field by
+field. vLLM supplies defaults for missing values, including temperature 1.0.
+Send `temperature: 0` for greedy decoding. The engine applies `request.sampling`.
+
+Each sample of an
 `n`-way draw gets its own request and shares the prompt. For an explicit seed,
 sample `i` uses `seed + i`. Greedy requests require `n = 1`.
 
