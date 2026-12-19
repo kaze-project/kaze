@@ -11,6 +11,8 @@ Run the echo example from the workspace root with the pinned Rust toolchain and 
 cargo run -p kaze-front --example echo-server
 ```
 
+Replay a [coding session](bench/) against the Rust echo server or an OpenAI-compatible model.
+
 ## CUDA development
 
 Build the [development image](docker/Dockerfile) and start a disposable workspace.

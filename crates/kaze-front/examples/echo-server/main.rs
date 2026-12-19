@@ -1,5 +1,5 @@
 use clap::Parser;
-use kaze_front::{ServeOptions, Server};
+use kaze_front::{ParserSelection, ServeOptions, Server};
 mod engine;
 
 #[derive(Parser)]
@@ -13,9 +13,10 @@ fn main() -> anyhow::Result<()> {
         served_model_names: vec!["echo".into()],
         port: Args::parse().port,
         history_boundary: true,
+        tool_call_parser: ParserSelection::Explicit("hermes".into()),
         ..ServeOptions::new(
             concat!(env!("CARGO_MANIFEST_DIR"), "/examples/echo-model"),
-            4096,
+            524_288,
         )
     };
     let server = Server::start(options)?;
