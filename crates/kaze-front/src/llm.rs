@@ -1,5 +1,5 @@
 use crate::{
-    Engine, EngineError, Event, FinishReason as End, Request, Responder, SamplingParams,
+    EngineError, Event, FinishReason as End, Request, SamplingParams,
     history::GENERATION_PROMPT_TOKENS,
 };
 use std::{
@@ -17,13 +17,12 @@ use vllm_llm::{
     RequestTimestamps, Result, WeightVersions,
 };
 
-enum Command {
-    Submit(Request, Responder),
+pub(super) enum Command {
+    Submit(Request),
     Probe(oneshot::Sender<()>),
 }
 
-// One cancellation token per external ID. Only submission, abort and the
-// last stream drop touch this index. Tokens travel directly to each reader.
+// Samples sharing an external ID are aborted together.
 type Cancellations = Arc<Mutex<HashMap<String, (CancellationToken, usize)>>>;
 struct Group {
     id: String,
@@ -41,10 +40,19 @@ impl Drop for Group {
     }
 }
 
+fn end_reason(reason: End) -> FinishReason {
+    match reason {
+        End::Length => FinishReason::Length,
+        End::Eos => FinishReason::Stop(None),
+        End::Token(id) => FinishReason::Stop(Some(StopReason::TokenId(id))),
+    }
+}
+
 struct Sample {
     group: Arc<Group>,
     prompt: Option<Arc<[u32]>>,
     rx: mpsc::UnboundedReceiver<Event>,
+    pending: Option<Event>,
 }
 
 impl Sample {
@@ -61,21 +69,34 @@ impl Sample {
         let event = tokio::select! {
             biased;
             () = self.group.cancel.cancelled() => None,
-            event = self.rx.recv() => Some(event.ok_or_else(|| Error::Unavailable {
+            event = async {
+                match self.pending.take() {
+                    Some(event) => Some(event),
+                    None => self.rx.recv().await,
+                }
+            } => Some(event.ok_or_else(|| Error::Unavailable {
                 message: "engine dropped an unfinished response".into(),
             })?),
         };
         let (token_ids, finish_reason) = match event {
             None => (vec![], Some(FinishReason::Abort)),
-            Some(Event::Tokens(ids)) => (ids, None),
-            Some(Event::Finish(reason)) => (
-                vec![],
-                Some(match reason {
-                    End::Length => FinishReason::Length,
-                    End::Eos => FinishReason::Stop(None),
-                    End::Token(id) => FinishReason::Stop(Some(StopReason::TokenId(id))),
-                }),
-            ),
+            Some(Event::Token(id, mut reason)) => {
+                // Share one vLLM output across already queued tokens. Never wait to fill it.
+                let ready = self.rx.len().min(31);
+                let mut ids = Vec::with_capacity(1 + ready);
+                ids.push(id);
+                for _ in 0..ready {
+                    let Ok(next) = self.rx.try_recv() else { break };
+                    let Event::Token(id, end) = next else {
+                        self.pending = Some(next);
+                        break;
+                    };
+                    ids.push(id);
+                    reason = end;
+                }
+                (ids, reason.map(end_reason))
+            }
+            Some(Event::Tokens(ids, reason)) => (ids, reason.map(end_reason)),
             Some(Event::Fail(EngineError::InvalidRequest(message))) => {
                 return Err(Error::RemoteInvalidRequest { message });
             }
@@ -117,56 +138,12 @@ pub(super) struct Local {
 }
 
 impl Local {
-    pub(super) fn start(
-        mut engine: impl Engine,
-        model: &str,
+    pub(super) fn new(
+        submit: mpsc::UnboundedSender<Command>,
+        health: watch::Receiver<bool>,
         max_model_len: u32,
         sampling: bool,
-    ) -> (Self, tokio::task::JoinHandle<anyhow::Result<()>>) {
-        let (submit, mut rx) = mpsc::unbounded_channel();
-        let (health_tx, health) = watch::channel(true);
-        let metrics = vllm_metrics::METRICS.scheduler.resolve_handles(
-            model,
-            0,
-            vllm_metrics::SchedulerSeriesConfig::default(),
-        );
-        let driver = tokio::task::spawn_blocking(move || {
-            let _exit = HealthGuard(health_tx);
-            let mut idle = true;
-            loop {
-                let mut next = idle.then(|| rx.blocking_recv()).flatten();
-                if rx.is_closed() {
-                    return Ok(());
-                }
-                // Bound the intake so new arrivals cannot starve decode.
-                for _ in 0..256 {
-                    match next.take().or_else(|| rx.try_recv().ok()) {
-                        Some(Command::Submit(request, reply)) => {
-                            if !reply.is_cancelled() {
-                                engine.submit(request, reply);
-                                idle = false;
-                            }
-                        }
-                        Some(Command::Probe(ack)) => {
-                            let _ = ack.send(());
-                        }
-                        None => break,
-                    }
-                }
-                if !idle {
-                    let m = engine.step()?;
-                    metrics.state.record(
-                        m.running,
-                        m.waiting,
-                        0,
-                        &vllm_metrics::KvFetchReqsByStage::default(),
-                        m.kv_cache_usage,
-                        0,
-                    );
-                    idle = m.running == 0 && m.waiting == 0;
-                }
-            }
-        });
+    ) -> Self {
         let info = LlmInfo {
             max_model_len,
             model_dtype: None,
@@ -179,23 +156,13 @@ impl Local {
             supported_tasks: vec![GenerationTask::Generate.into()],
             pooling_task: None,
         };
-        (
-            Self {
-                info,
-                submit,
-                health,
-                active: Cancellations::default(),
-                sampling,
-            },
-            driver,
-        )
-    }
-}
-
-struct HealthGuard(watch::Sender<bool>);
-impl Drop for HealthGuard {
-    fn drop(&mut self) {
-        self.0.send_replace(false);
+        Self {
+            info,
+            submit,
+            health,
+            active: Cancellations::default(),
+            sampling,
+        }
     }
 }
 
@@ -251,7 +218,7 @@ impl Llm for Local {
             .and_then(|a| a.get(GENERATION_PROMPT_TOKENS))
             .and_then(serde_json::Value::as_u64)
             .and_then(|t| prompt.len().checked_sub(t as usize));
-        let mut sampling = SamplingParams {
+        let sampling = SamplingParams {
             temperature: p.temperature,
             top_k: if p.top_k == 0 {
                 -1
@@ -278,35 +245,39 @@ impl Llm for Local {
             cancel,
             active: self.active.clone(),
         });
-        let stop_tokens: Arc<[u32]> = p.stop_token_ids.into();
+        let stop_tokens: Arc<[u32]> = if p.stop_token_ids.is_empty() {
+            Arc::default()
+        } else {
+            p.stop_token_ids.into()
+        };
         (0..n.get())
             .map(|i| {
-                sampling.seed = p
+                let seed = p
                     .seed
                     .filter(|&seed| seed != -1)
                     .map(|seed| seed.wrapping_add(i64::from(i)) as u64);
+                let (tx, rx) = mpsc::unbounded_channel();
                 let request = Request {
+                    tx: Some(tx),
+                    cancel: group.cancel.clone(),
+                    generated: 0,
                     prompt: prompt.clone(),
-                    sampling,
+                    sampling: SamplingParams { seed, ..sampling },
                     history_tokens,
                     eos: p.eos_token_id,
                     stop_tokens: stop_tokens.clone(),
                     max_tokens: p.max_tokens as usize,
                     min_tokens: p.min_tokens as usize,
                 };
-                let (tx, rx) = mpsc::unbounded_channel();
-                let reply = Responder {
-                    tx,
-                    cancel: group.cancel.clone(),
-                };
                 self.submit
-                    .send(Command::Submit(request, reply))
+                    .send(Command::Submit(request))
                     .map_err(|_| Error::Unavailable {
                         message: "engine stopped".into(),
                     })?;
                 Ok(Sample {
                     group: group.clone(),
                     rx,
+                    pending: None,
                     prompt: Some(prompt.clone()),
                 }
                 .stream())

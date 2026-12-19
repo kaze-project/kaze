@@ -22,45 +22,39 @@ curl http://127.0.0.1:8000/v1/completions \
 
 ## Implement an engine
 
-```rust
-pub trait Engine: Send + 'static {
-    fn submit(&mut self, request: Request, reply: Responder);
-    fn step(&mut self) -> anyhow::Result<Metrics>;
-}
-```
+Start `Server::start(ServeOptions::new(model, max_model_len))` on a synchronous
+thread. The context limit includes prompt and output. The server owns a Tokio
+runtime for HTTP. Loading and binding run in the background. Call
+`server.shutdown()` on exit to join the frontend and return startup or serving
+errors.
 
-Call `kaze_front::serve(engine, options, shutdown).await` in a Tokio runtime.
-Use `ServeOptions::new(model, max_model_len)` with the engine's total context
-limit. The server defaults to localhost port 8000 and greedy decoding.
-Enable `sampling` for an engine that implements the sampling parameters.
-Each sample of an `n`-way draw gets its own responder and shares the prompt.
-For an explicit seed, sample `i` uses `seed + i`. Greedy requests require
-`n = 1`.
+- Use `wait()` when idle and `poll()` when you have work. Both return one
+  request or `None`. Only `wait()` blocks. Both answer `/health_generate` probes.
+  Limit intake per iteration so arrivals cannot starve active requests.
+- Keep each `Request` with its sequence state. `emit(id)` and `emit_many(&ids)`
+  stop at EOS, a stop ID or the generation limit, including the matching token.
+  `generated()` counts accepted tokens. Use `finish(reason)` for an explicit
+  ending and `fail(error)` for a request error.
+- Check `done()` before decoding. Release finished or cancelled requests without
+  sending further events. Dropping an unfinished request fails a connected
+  reader. A disconnect cancels that sample. An abort by external ID cancels
+  all its samples.
+- `report(metrics)` updates running, waiting and KV usage gauges. It never
+  schedules work. Use `shutdown_on_ctrl_c()` or cancel `shutdown_token()` to
+  stop accepting traffic. Continue serving in-flight work while `running()`.
 
-The driver calls both methods on one blocking thread. Store the responder
-alongside the engine's sequence state or answer directly in `submit`.
-After each step, report the counts of running and waiting requests and the
-fraction of KV storage in use. **Zero running and zero waiting parks the
-driver** until a new request arrives. Include all work that needs another step.
-
-- Send token slices with `reply.tokens(&ids)`. For each generated token,
-  `request.stop_reason(token, previous_count)` checks EOS, explicit stop IDs
-  and the generation limit. Include the matching token in the output.
-- Consume the writer with `reply.finish(reason)` or `reply.fail(error)`.
-  Dropping an unfinished writer fails a connected reader. Returning an error
-  from `step` terminates the server.
-- Check `reply.is_cancelled()` before spending more work on a sample. Release
-  its resources and drop the writer when cancelled. A disconnected stream
-  cancels that sample. An explicit abort by external ID cancels all its samples.
-- Cancel the supplied `CancellationToken` to stop serving. The driver exits
-  after the frontend drops the submission channel. A blocking step must return
-  before shutdown can complete.
+The default is greedy decoding on localhost port 8000. Enable `sampling`
+for an engine that implements the sampling parameters. Each sample of an
+`n`-way draw gets its own request and shares the prompt. For an explicit seed,
+sample `i` uses `seed + i`. Greedy requests require `n = 1`.
 
 ## Scope
 
 The adapter implements vLLM's `Llm` through `LlmSource::Provided`. Each
 sample writes to an unbounded in-process channel. Slow consumers can retain
-queued tokens. The cancellation index is only used at request boundaries.
+queued tokens. A single token travels inline. The reader combines up to 32
+already queued single tokens into one vLLM output without waiting for more.
+An explicit token batch is copied once and moved into its own output.
 
 For stateful prefix caching, enable `history_boundary` to estimate the length
 of the conversation before the generation prompt. This loads a second chat
@@ -69,6 +63,4 @@ of earlier messages. Treat `history_tokens` as an optional snapshot hint.
 
 The frontend serves text generation. Logprobs, penalties, structured decoding
 and KV transfer are unsupported. EngineCore management routes and its request
-latency histograms are unavailable. The driver reports running, waiting and
-KV usage gauges. `/health_generate` waits for the driver to respond between
-steps without invoking the model.
+latency histograms are unavailable.

@@ -3,6 +3,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use anyhow::Result;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use vllm_chat::LoadModelBackendsOptions;
 use vllm_chat::ModelRegistry;
@@ -20,15 +21,17 @@ use vllm_server::GenerationConfigMode;
 use vllm_server::HttpListenerMode;
 use vllm_server::LlmSource;
 use vllm_server::RendererSelection;
-use vllm_server::Server;
 use vllm_server::ServerConfig;
 use vllm_text::backend::hf::HfOverrides;
 
-use crate::{Engine, ParserSelection, history, llm::Local};
+use crate::{
+    Metrics, ParserSelection, Request, history,
+    llm::{Command, Local},
+};
 
-/// The engine's context limit includes prompt and generated tokens.
 pub struct ServeOptions {
     pub model: String,
+    /// Total context limit including the prompt and generated tokens.
     pub max_model_len: u32,
     pub served_model_names: Vec<String>,
     pub host: String,
@@ -55,24 +58,123 @@ impl ServeOptions {
     }
 }
 
-/// Run the OpenAI HTTP server until cancelled or the engine fails.
-/// The driver exits when the server releases its submission queue.
-pub async fn serve(
-    engine: impl Engine,
-    options: ServeOptions,
+/// Synchronous pull interface. Owns a background Tokio runtime for HTTP.
+/// Create, wait and shut down on a thread outside an async runtime.
+pub struct Server {
+    rx: mpsc::UnboundedReceiver<Command>,
+    metrics: vllm_metrics::SchedulerStateHandles,
     shutdown: CancellationToken,
-) -> Result<()> {
+    task: tokio::task::JoinHandle<Result<()>>,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Server {
+    /// Start loading the model and binding the listener. Shutdown reports startup errors.
+    pub fn start(options: ServeOptions) -> Result<Self> {
+        anyhow::ensure!(options.max_model_len > 0, "max_model_len must be positive");
+        let runtime = tokio::runtime::Runtime::new()?;
+        let shutdown = CancellationToken::new();
+        let (submit, rx) = mpsc::unbounded_channel();
+        let (health, status) = watch::channel(true);
+        let llm = Local::new(submit, status, options.max_model_len, options.sampling);
+        let model = options.served_model_names.first().unwrap_or(&options.model);
+        let metrics = vllm_metrics::METRICS
+            .scheduler
+            .resolve_handles(model, 0, vllm_metrics::SchedulerSeriesConfig::default())
+            .state;
+        let signal = shutdown.clone();
+        let task = runtime.spawn(async move {
+            let result = serve(llm, options, signal).await;
+            health.send_replace(false);
+            result
+        });
+        Ok(Self {
+            rx,
+            metrics,
+            shutdown,
+            task,
+            runtime,
+        })
+    }
+
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
+    }
+
+    /// Stop accepting traffic on Ctrl-C. In-flight requests can still drain.
+    pub fn shutdown_on_ctrl_c(&self) {
+        let shutdown = self.shutdown_token();
+        self.runtime.spawn(async move {
+            tokio::signal::ctrl_c()
+                .await
+                .expect("install SIGINT handler");
+            shutdown.cancel();
+        });
+    }
+
+    pub fn running(&self) -> bool {
+        !self.task.is_finished()
+    }
+
+    /// Block until a live request arrives or the frontend exits.
+    pub fn wait(&mut self) -> Option<Request> {
+        self.receive(true)
+    }
+
+    /// Try to dequeue a live request without blocking.
+    pub fn poll(&mut self) -> Option<Request> {
+        self.receive(false)
+    }
+
+    fn receive(&mut self, block: bool) -> Option<Request> {
+        loop {
+            let command = if block {
+                self.rx.blocking_recv()?
+            } else {
+                self.rx.try_recv().ok()?
+            };
+            match command {
+                Command::Submit(request) if !request.done() => return Some(request),
+                Command::Submit(_) => (),
+                Command::Probe(ack) => {
+                    let _ = ack.send(());
+                }
+            }
+        }
+    }
+
+    /// Publish gauges without changing when the engine runs.
+    pub fn report(&self, m: Metrics) {
+        self.metrics.record(
+            m.running,
+            m.waiting,
+            0,
+            &vllm_metrics::KvFetchReqsByStage::default(),
+            m.kv_cache_usage,
+            0,
+        );
+    }
+
+    /// Stop accepting requests and propagate the frontend's result.
+    pub fn shutdown(self) -> Result<()> {
+        self.shutdown.cancel();
+        drop(self.rx);
+        self.runtime.block_on(self.task)?
+    }
+}
+
+async fn serve(llm: Local, options: ServeOptions, shutdown: CancellationToken) -> Result<()> {
     let ServeOptions {
         model: model_id,
-        max_model_len,
         served_model_names,
         host,
         port,
         tool_call_parser,
         sampling,
         history_boundary,
+        ..
     } = options;
-    anyhow::ensure!(max_model_len > 0, "max_model_len must be positive");
+
     let mut registry = ModelRegistry::new();
     registry.register(register_builtin_models);
     let boundary = if history_boundary {
@@ -93,12 +195,6 @@ pub async fn serve(
     if !sampling {
         override_generation_config.insert("temperature".into(), serde_json::json!(0.0));
     }
-    let (llm, driver) = Local::start(
-        engine,
-        served_model_names.first().unwrap_or(&model_id),
-        max_model_len,
-        sampling,
-    );
     let server_config = ServerConfig {
         model: model_id,
         revision: None,
@@ -146,15 +242,13 @@ pub async fn serve(
         keep_alive_timeout: DEFAULT_KEEP_ALIVE_TIMEOUT,
     };
 
-    let result = Box::pin(
-        Server::new(server_config, LlmSource::Provided(Box::new(llm)), registry)
+    Box::pin(
+        vllm_server::Server::new(server_config, LlmSource::Provided(Box::new(llm)), registry)
             .router_extension(move |router| match boundary {
                 Some(boundary) => history::attach(router, boundary),
                 None => router,
             })
             .serve(shutdown),
     )
-    .await;
-    driver.await??;
-    result
+    .await
 }

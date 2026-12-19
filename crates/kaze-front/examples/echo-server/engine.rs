@@ -1,42 +1,36 @@
-use kaze_front::{Engine, FinishReason, Metrics, Request, Responder};
-#[derive(Default)]
-pub(super) struct Echo {
-    running: Vec<(Request, Responder, usize)>,
-}
+use kaze_front::{FinishReason, Metrics, Request, Server};
 
-impl Engine for Echo {
-    fn submit(&mut self, request: Request, reply: Responder) {
-        self.running.push((request, reply, 0));
-    }
-
-    fn step(&mut self) -> anyhow::Result<Metrics> {
-        let mut i = 0;
-        while i < self.running.len() {
-            let (request, reply, pos) = &mut self.running[i];
-            if reply.is_cancelled() {
-                drop(self.running.swap_remove(i));
-                continue;
-            }
-            let token = request.prompt.get(*pos).copied().or(request.eos);
-            let finish = if let Some(token) = token {
-                reply.tokens(&[token]);
-                request.stop_reason(token, *pos)
+pub(crate) fn run(mut server: Server) -> anyhow::Result<()> {
+    let mut running = Vec::<Request>::new();
+    while server.running() {
+        // Bound intake so a stream of new prompts cannot starve decode.
+        for _ in 0..256 {
+            let next = if running.is_empty() {
+                server.wait()
             } else {
-                Some(FinishReason::Length)
+                server.poll()
             };
-            if let Some(reason) =
-                finish.or_else(|| (*pos == request.prompt.len()).then_some(FinishReason::Length))
-            {
-                let (_, reply, _) = self.running.swap_remove(i);
-                reply.finish(reason);
-            } else {
-                *pos += 1;
-                i += 1;
-            }
+            let Some(request) = next else { break };
+            running.push(request);
         }
-        Ok(Metrics {
-            running: self.running.len() as u64,
+
+        running.retain_mut(|request| {
+            if request.done() {
+                return false;
+            }
+            let pos = request.generated();
+            if let Some(token) = request.prompt.get(pos).copied().or(request.eos) {
+                request.emit(token);
+            }
+            if pos == request.prompt.len() && !request.done() {
+                request.finish(FinishReason::Length);
+            }
+            !request.done()
+        });
+        server.report(Metrics {
+            running: running.len() as u64,
             ..Metrics::default()
-        })
+        });
     }
+    server.shutdown()
 }

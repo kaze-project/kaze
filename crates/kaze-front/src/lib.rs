@@ -1,4 +1,4 @@
-//! A single engine owns scheduling. Each output stream has one writer.
+//! The caller owns scheduling. Each sample has one writer.
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -9,16 +9,8 @@ mod sampling;
 mod server;
 
 pub use sampling::SamplingParams;
-pub use server::{ServeOptions, serve};
+pub use server::{ServeOptions, Server};
 pub use vllm_server::ParserSelection;
-
-/// All calls run on the same blocking thread. A step error stops the server.
-pub trait Engine: Send + 'static {
-    fn submit(&mut self, request: Request, reply: Responder);
-    /// Advance the engine once. With no waiting or running requests the
-    /// driver parks until the next submission.
-    fn step(&mut self) -> anyhow::Result<Metrics>;
-}
 
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Metrics {
@@ -28,6 +20,8 @@ pub struct Metrics {
     pub kv_cache_usage: f64,
 }
 
+/// One sample. Dropping an unfinished request fails a still-connected reader.
+#[must_use]
 #[derive(Debug)]
 pub struct Request {
     pub prompt: Arc<[u32]>,
@@ -38,13 +32,25 @@ pub struct Request {
     pub stop_tokens: Arc<[u32]>,
     /// Estimated chat prefix before the generation prompt, when enabled.
     pub history_tokens: Option<usize>,
+    generated: usize,
+    tx: Option<mpsc::UnboundedSender<Event>>,
+    cancel: CancellationToken,
 }
 
 impl Request {
-    /// Pass the number of tokens generated *before* this token. Emit the
-    /// matching token too, so the frontend can apply its decoding policy.
-    pub fn stop_reason(&self, token: u32, generated: usize) -> Option<FinishReason> {
-        if generated >= self.min_tokens {
+    pub fn done(&self) -> bool {
+        self.tx
+            .as_ref()
+            .is_none_or(mpsc::UnboundedSender::is_closed)
+            || self.cancel.is_cancelled()
+    }
+
+    pub fn generated(&self) -> usize {
+        self.generated
+    }
+
+    fn stop_reason(&self, token: u32) -> Option<FinishReason> {
+        if self.generated >= self.min_tokens {
             if self.eos == Some(token) {
                 return Some(FinishReason::Eos);
             }
@@ -52,7 +58,55 @@ impl Request {
                 return Some(FinishReason::Token(token));
             }
         }
-        (generated + 1 >= self.max_tokens).then_some(FinishReason::Length)
+        (self.generated + 1 >= self.max_tokens).then_some(FinishReason::Length)
+    }
+
+    /// Send a token and automatically finish on EOS, a stop ID or the length limit.
+    pub fn emit(&mut self, token: u32) {
+        self.emit_many(&[token]);
+    }
+
+    /// Send through the first stopping token, ignoring any suffix.
+    pub fn emit_many(&mut self, tokens: &[u32]) {
+        let start = self.generated;
+        let mut reason = None;
+        for &token in tokens {
+            reason = self.stop_reason(token);
+            self.generated += 1;
+            if reason.is_some() {
+                break;
+            }
+        }
+        let event = match &tokens[..self.generated - start] {
+            [] => return,
+            [id] => Event::Token(*id, reason),
+            ids => Event::Tokens(ids.to_vec(), reason),
+        };
+        let _ = self
+            .tx
+            .as_ref()
+            .expect("request already finished")
+            .send(event);
+        if reason.is_some() {
+            self.tx = None;
+        }
+    }
+
+    /// End generation explicitly, for example when the engine exhausts its input.
+    pub fn finish(&mut self, reason: FinishReason) {
+        self.end(Event::Tokens(Vec::new(), Some(reason)));
+    }
+
+    pub fn fail(&mut self, error: EngineError) {
+        self.end(Event::Fail(error));
+    }
+
+    fn end(&mut self, event: Event) {
+        let _ = self
+            .tx
+            .take()
+            .expect("request already finished")
+            .send(event);
     }
 }
 
@@ -70,32 +124,7 @@ pub enum EngineError {
 }
 
 enum Event {
-    Tokens(Vec<u32>),
-    Finish(FinishReason),
+    Token(u32, Option<FinishReason>),
+    Tokens(Vec<u32>, Option<FinishReason>),
     Fail(EngineError),
-}
-
-/// The sole writer for one sample. Dropping it without a terminal event
-/// fails a still-connected reader. A cancelled writer can simply be dropped.
-#[must_use]
-pub struct Responder {
-    tx: mpsc::UnboundedSender<Event>,
-    cancel: CancellationToken,
-}
-
-impl Responder {
-    pub fn is_cancelled(&self) -> bool {
-        self.tx.is_closed() || self.cancel.is_cancelled()
-    }
-    pub fn tokens(&mut self, tokens: &[u32]) {
-        if !tokens.is_empty() {
-            let _ = self.tx.send(Event::Tokens(tokens.to_vec()));
-        }
-    }
-    pub fn finish(self, reason: FinishReason) {
-        let _ = self.tx.send(Event::Finish(reason));
-    }
-    pub fn fail(self, error: EngineError) {
-        let _ = self.tx.send(Event::Fail(error));
-    }
 }

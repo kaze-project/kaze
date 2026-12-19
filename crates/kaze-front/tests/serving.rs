@@ -1,46 +1,42 @@
-//! Exercise the public engine contract through the actual OpenAI server.
 use std::time::Duration;
 
-use kaze_front::{Engine, Metrics, Request, Responder, ServeOptions};
+use kaze_front::{Request, ServeOptions, Server as Frontend};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
-struct StreamEngine {
-    active: Vec<Responder>,
-    cancelled: mpsc::UnboundedSender<()>,
-}
-
-impl Engine for StreamEngine {
-    fn submit(&mut self, request: Request, mut reply: Responder) {
-        // A missing seed deliberately exercises the unfinished writer path.
-        let Some(seed) = request.sampling.seed else {
-            return;
+fn stream_engine(
+    mut server: Frontend,
+    cancelled: &mpsc::UnboundedSender<()>,
+) -> anyhow::Result<()> {
+    let mut active = Vec::<Request>::new();
+    while server.running() {
+        let next = if active.is_empty() {
+            server.wait()
+        } else {
+            server.poll()
         };
-        assert_eq!(request.history_tokens, Some(request.prompt.len()));
-        assert_eq!(seed, 41 + self.active.len() as u64);
-        reply.tokens(&request.prompt);
-        self.active.push(reply);
-    }
-
-    fn step(&mut self) -> anyhow::Result<Metrics> {
-        self.active.retain(|reply| {
-            if reply.is_cancelled() {
-                self.cancelled.send(()).unwrap();
+        if let Some(mut request) = next {
+            // A missing seed exercises the unfinished writer path.
+            if let Some(seed) = request.sampling.seed {
+                assert_eq!(request.history_tokens, Some(request.prompt.len()));
+                assert_eq!(seed, 41 + active.len() as u64);
+                let prompt = request.prompt.clone();
+                request.emit_many(&prompt);
+                active.push(request);
+            }
+        }
+        active.retain(|request| {
+            if request.done() {
+                cancelled.send(()).unwrap();
                 false
             } else {
                 true
             }
         });
-        if self.cancelled.is_closed() {
-            anyhow::bail!("engine failure")
-        }
+        anyhow::ensure!(!cancelled.is_closed(), "engine failure");
         std::thread::sleep(Duration::from_millis(1));
-        Ok(Metrics {
-            running: self.active.len() as u64,
-            ..Metrics::default()
-        })
     }
+    server.shutdown()
 }
 
 #[path = "../examples/echo-server/engine.rs"]
@@ -54,7 +50,10 @@ struct Server {
 }
 
 impl Server {
-    async fn start(engine: impl Engine, sampling: bool) -> anyhow::Result<Self> {
+    async fn start(
+        engine: impl FnOnce(Frontend) -> anyhow::Result<()> + Send + 'static,
+        sampling: bool,
+    ) -> anyhow::Result<Self> {
         let port = std::net::TcpListener::bind("127.0.0.1:0")?
             .local_addr()?
             .port();
@@ -69,9 +68,9 @@ impl Server {
             )
         };
 
-        let shutdown = CancellationToken::new();
-        let task = tokio::spawn(kaze_front::serve(engine, options, shutdown.clone()));
-        let shutdown = shutdown.drop_guard();
+        let frontend = tokio::task::spawn_blocking(|| Frontend::start(options)).await??;
+        let shutdown = frontend.shutdown_token().drop_guard();
+        let task = tokio::task::spawn_blocking(move || engine(frontend));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()?;
@@ -106,14 +105,7 @@ impl Server {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_lifecycle() -> anyhow::Result<()> {
     let (cancelled, mut events) = mpsc::unbounded_channel();
-    let server = Server::start(
-        StreamEngine {
-            active: vec![],
-            cancelled,
-        },
-        true,
-    )
-    .await?;
+    let server = Server::start(move |server| stream_engine(server, &cancelled), true).await?;
     let chat = |body: &Value| server.post("chat/completions", body);
     let mut body =
         json!({"model":"test","messages":[{"role":"user","content":"hello"}],"max_tokens":32});
@@ -134,7 +126,7 @@ async fn stream_lifecycle() -> anyhow::Result<()> {
             .expect("engine exited");
     }
     drop(events);
-    // Wake the parked driver and require its original error to reach serve().
+    // Wake the engine blocked in wait().
     let _ = chat(&body).send().await;
     let error = tokio::time::timeout(Duration::from_secs(15), server.task)
         .await??
@@ -145,7 +137,7 @@ async fn stream_lifecycle() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn echo() -> anyhow::Result<()> {
-    let server = Server::start(engine::Echo::default(), false).await?;
+    let server = Server::start(engine::run, false).await?;
     let prompt = json!({"model":"test","prompt":"hello, kaze","max_tokens":64});
     for (min, reason) in [(0, "stop"), (32, "length")] {
         let mut body = prompt.clone();
@@ -219,6 +211,36 @@ async fn echo() -> anyhow::Result<()> {
         let response = server.post("completions", &invalid).send().await?;
         assert_eq!(response.status(), 400, "{field}");
     }
+    drop(server.shutdown);
+    tokio::time::timeout(Duration::from_secs(5), server.task).await???;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batch_stops_at_limit() -> anyhow::Result<()> {
+    let server = Server::start(
+        |mut server| {
+            while let Some(mut request) = server.wait() {
+                let prompt = request.prompt.clone();
+                request.emit_many(&prompt);
+                assert!(request.done());
+                assert_eq!(request.generated(), 3);
+            }
+            server.shutdown()
+        },
+        false,
+    )
+    .await?;
+    let body = json!({"model":"test", "prompt":"hello", "max_tokens":3});
+    let response = server
+        .post("completions", &body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(response["choices"][0]["text"], "hel");
+    assert_eq!(response["choices"][0]["finish_reason"], "length");
     drop(server.shutdown);
     tokio::time::timeout(Duration::from_secs(5), server.task).await???;
     Ok(())

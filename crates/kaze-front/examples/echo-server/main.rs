@@ -1,9 +1,6 @@
-//! Echo one prompt token per step. No model weights or GPU required.
 use clap::Parser;
-use kaze_front::ServeOptions;
+use kaze_front::{ServeOptions, Server};
 mod engine;
-use engine::Echo;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
 struct Args {
@@ -11,8 +8,7 @@ struct Args {
     port: u16,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let options = ServeOptions {
         served_model_names: vec!["echo".into()],
         port: Args::parse().port,
@@ -22,13 +18,7 @@ async fn main() -> anyhow::Result<()> {
             4096,
         )
     };
-    let shutdown = CancellationToken::new();
-    let signal = shutdown.clone();
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("install SIGINT handler");
-        signal.cancel();
-    });
-    kaze_front::serve(Echo::default(), options, shutdown).await
+    let server = Server::start(options)?;
+    server.shutdown_on_ctrl_c();
+    engine::run(server)
 }
