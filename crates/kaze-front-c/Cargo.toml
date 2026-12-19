@@ -1,0 +1,16 @@
+[package]
+name = "kaze-front-c"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "C ABI for the kaze-front C++ interface."
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kaze-front = { path = "../kaze-front" }

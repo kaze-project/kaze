@@ -2012,6 +2012,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaze-front-c"
+version = "0.1.0"
+dependencies = [
+ "kaze-front",
+]
+
+[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
