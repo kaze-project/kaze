@@ -1,4 +1,4 @@
-# Working on kern-engine
+# Working on kaze
 
 - `cargo x lint` and `cargo x test` are the checks CI runs; pass both before handing work back. `cargo x lint --fix` applies Clippy fixes and formatting.
 - PR titles are `<type>: <description>` with no scope, where type is one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. PRs are squash-merged with the title as the commit subject.

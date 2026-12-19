@@ -24,8 +24,8 @@ classifiers = [
 ]
 
 [project.urls]
-Source = "https://github.com/kern-engine/kern-engine"
-Issues = "https://github.com/kern-engine/kern-engine/issues"
+Source = "https://github.com/kaze-project/kaze"
+Issues = "https://github.com/kaze-project/kaze/issues"
 
 [tool.maturin]
 module-name = "kern_front._kern_front"

@@ -1,4 +1,4 @@
-# kern-engine
+# kaze
 
 Built by agents. Built for agents. One engine per model.
 

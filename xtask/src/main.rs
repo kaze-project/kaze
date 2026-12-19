@@ -10,7 +10,7 @@ use clap::Subcommand;
 #[command(
     name = "cargo x",
     bin_name = "cargo x",
-    about = "Repository workflows for kern-engine"
+    about = "Repository workflows for kaze"
 )]
 struct Cli {
     #[command(subcommand)]
