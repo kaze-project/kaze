@@ -1,0 +1,22 @@
+[package]
+description = "The scheduler contract behind kaze-front: what an inference engine implements to be served."
+edition.workspace = true
+license.workspace = true
+name = "kaze-front-engine"
+repository.workspace = true
+version.workspace = true
+
+[features]
+# Driver-side hooks for protocol-stack tests.
+testing = []
+
+[dependencies]
+anyhow = { workspace = true }
+crossbeam-channel = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+
+[lints]
+workspace = true

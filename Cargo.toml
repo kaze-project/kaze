@@ -1,5 +1,5 @@
 [workspace]
-members = ["kern-front-engine", "kern-front-py", "kern-front-vllm", "xtask"]
+members = ["kaze-front-engine", "kaze-front-py", "kaze-front-vllm", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -9,8 +9,8 @@ repository = "https://github.com/kaze-project/kaze"
 version = "0.1.0"
 
 [workspace.dependencies]
-kern-front-engine = { path = "kern-front-engine" }
-kern-front-vllm = { path = "kern-front-vllm" }
+kaze-front-engine = { path = "kaze-front-engine" }
+kaze-front-vllm = { path = "kaze-front-vllm" }
 
 anyhow = "1.0"
 axum = "0.8"

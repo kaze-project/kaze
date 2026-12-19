@@ -4,34 +4,34 @@ Built by agents. Built for agents. One engine per model.
 
 Core crates an agent builds an inference engine from.
 
-## kern-front
+## kaze-front
 
 Implement one `Scheduler`, get an OpenAI-compatible inference server.
 
-kern-front is the serving frontend extracted from [pegainfer](https://github.com/pegainfer-project/pegainfer).
-An engine implements a three-method scheduler contract; kern-front wires it behind
+kaze-front is the serving frontend extracted from [pegainfer](https://github.com/pegainfer-project/pegainfer).
+An engine implements a three-method scheduler contract; kaze-front wires it behind
 [vLLM's Rust frontend](https://github.com/vllm-project/vllm/tree/main/rust)
 (HTTP, chat templates, tokenization, reasoning / tool-call parsing, `vllm:*`
 Prometheus metrics) by speaking vLLM's EngineCore protocol in-process. Routers
-and tooling that talk to vLLM talk to an kern-front engine unchanged.
+and tooling that talk to vLLM talk to an kaze-front engine unchanged.
 
 ```text
  HTTP (OpenAI / chat / completions)
         │
  vllm-server  ── vLLM Rust frontend, unmodified
         │  EngineCore protocol (ZMQ + msgpack, local IPC)
- kern-front-vllm ── bridge: EngineCoreRequest ⇄ Request, StepOutputs ⇄ EngineCoreOutputs
+ kaze-front-vllm ── bridge: EngineCoreRequest ⇄ Request, StepOutputs ⇄ EngineCoreOutputs
         │
- kern-front-engine ── Scheduler trait, RequestLedger, drive loop
+ kaze-front-engine ── Scheduler trait, RequestLedger, drive loop
         │
  your scheduler (GPU work, batching, KV) ── one OS thread per scheduler
 ```
 
 | Crate | What it does |
 | -- | -- |
-| [`kern-front-engine`](./kern-front-engine) | The contract. `Scheduler`, `RequestLedger`, `Request` / `StepOutputs`, `SchedulerMetrics`, `Engine`. No HTTP, no CUDA, no wire format. |
-| [`kern-front-vllm`](./kern-front-vllm) | Serves an `Engine` behind vLLM's Rust frontend. |
-| [`kern-front-py`](./kern-front-py) | Python bindings (`pip install kern-front`) to serve a Python `Scheduler` behind vLLM's Rust frontend. |
+| [`kaze-front-engine`](./kaze-front-engine) | The contract. `Scheduler`, `RequestLedger`, `Request` / `StepOutputs`, `SchedulerMetrics`, `Engine`. No HTTP, no CUDA, no wire format. |
+| [`kaze-front-vllm`](./kaze-front-vllm) | Serves an `Engine` behind vLLM's Rust frontend. |
+| [`kaze-front-py`](./kaze-front-py) | Python bindings (`pip install kaze-front`) to serve a Python `Scheduler` behind vLLM's Rust frontend. |
 
 ### The contract
 
@@ -64,10 +64,10 @@ let options = ServeOptions {
     served_model_names: vec!["my-model".into()],
     ..ServeOptions::new(model_path) // config.json + tokenizer + chat template
 };
-kern_front_vllm::serve(
+kaze_front_vllm::serve(
     std::future::ready(Ok(engine)),
     options,
-    kern_front_vllm::shutdown_token_from_ctrl_c(),
+    kaze_front_vllm::shutdown_token_from_ctrl_c(),
 )
 .await
 ```
@@ -89,23 +89,23 @@ where the conversation ends and the generation prompt begins
 ended (`Request::history_marks`), for an engine that keeps snapshots beyond
 the instance that made them.
 
-A complete, runnable engine is [`examples/echo-server.rs`](./kern-front-vllm/examples/echo-server.rs):
+A complete, runnable engine is [`examples/echo-server.rs`](./kaze-front-vllm/examples/echo-server.rs):
 a scheduler that echoes the prompt back, no GPU or weights.
 
 ```bash
-cargo run -p kern-front-vllm --example echo-server
+cargo run -p kaze-front-vllm --example echo-server
 curl localhost:8000/v1/completions -H 'content-type: application/json' \
   -d '{"model": "echo", "prompt": "hello, infront", "max_tokens": 64}'
 ```
 
 ### Python
 
-[`kern-front-py`](./kern-front-py) exposes the same `Scheduler` / `RequestLedger`
-contract and `serve` entrypoint to Python (`pip install kern-front`). The HTTP
+[`kaze-front-py`](./kaze-front-py) exposes the same `Scheduler` / `RequestLedger`
+contract and `serve` entrypoint to Python (`pip install kaze-front`). The HTTP
 frontend, tokenization, chat templates, and ZMQ bridge run in Rust without the
 GIL; passing a factory runs initialization on the scheduler's own OS thread so
 thread-affine GPU state stays pinned there. See
-[`kern-front-py/examples/echo_server.py`](./kern-front-py/examples/echo_server.py)
+[`kaze-front-py/examples/echo_server.py`](./kaze-front-py/examples/echo_server.py)
 for a runnable Python equivalent of `echo-server.rs`.
 
 ### Building
@@ -124,9 +124,9 @@ See [`AGENTS.md`](./AGENTS.md) for contribution conventions.
 ### Status
 
 Early. The vLLM crates are pinned to a git revision and move fast; the
-`kern-front-engine` contract is meant to stay stable across those bumps. More
+`kaze-front-engine` contract is meant to stay stable across those bumps. More
 protocol adapters (e.g. SGLang's gRPC runtime service) can sit beside
-`kern-front-vllm` on the same contract.
+`kaze-front-vllm` on the same contract.
 
 ### License
 

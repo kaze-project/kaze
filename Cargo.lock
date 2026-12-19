@@ -1999,7 +1999,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kern-front-engine"
+name = "kaze-front-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2011,12 +2011,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "kern-front-py"
+name = "kaze-front-py"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "kern-front-engine",
- "kern-front-vllm",
+ "kaze-front-engine",
+ "kaze-front-vllm",
  "log",
  "pyo3",
  "tokio",
@@ -2024,7 +2024,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kern-front-vllm"
+name = "kaze-front-vllm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2032,7 +2032,7 @@ dependencies = [
  "clap",
  "futures",
  "http-body-util",
- "kern-front-engine",
+ "kaze-front-engine",
  "log",
  "rmp-serde",
  "rmpv",
